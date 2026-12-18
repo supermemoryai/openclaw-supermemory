@@ -1,5 +1,5 @@
 import type { SupermemoryClient } from "../client.ts"
-import type { SupermemoryConfig } from "../config.ts"
+import type { CaptureMode, SupermemoryConfig } from "../config.ts"
 import { log } from "../logger.ts"
 import { buildDocumentId, stripInboundMetadata } from "../memory.ts"
 import { isInteractiveTrigger } from "./trigger.ts"
@@ -20,6 +20,27 @@ function getLastTurn(messages: unknown[]): unknown[] {
 		}
 	}
 	return lastUserIdx >= 0 ? messages.slice(lastUserIdx) : messages
+}
+
+export function formatCaptureText(
+	role: "user" | "assistant",
+	parts: string[],
+	mode: CaptureMode,
+): string | null {
+	let text =
+		role === "user"
+			? parts.map(stripInboundMetadata).join("\n")
+			: parts.join("\n")
+	if (mode === "all") {
+		text = text
+			.replace(/<supermemory-context>[\s\S]*?<\/supermemory-context>\s*/g, "")
+			.replace(
+				/<supermemory-containers>[\s\S]*?<\/supermemory-containers>\s*/g,
+				"",
+			)
+		if (text.trim().length < 10) return null
+	}
+	return `[role: ${role}]\n${text}\n[${role}:end]`
 }
 
 export function buildCaptureHandler(
@@ -53,7 +74,7 @@ export function buildCaptureHandler(
 
 		const lastTurn = getLastTurn(event.messages)
 
-		const texts: string[] = []
+		const captured: string[] = []
 		for (const msg of lastTurn) {
 			if (!msg || typeof msg !== "object") continue
 			const msgObj = msg as Record<string, unknown>
@@ -77,31 +98,10 @@ export function buildCaptureHandler(
 			}
 
 			if (parts.length > 0) {
-				const cleaned =
-					role === "user"
-						? parts.map(stripInboundMetadata).join("\n")
-						: parts.join("\n")
-				texts.push(`[role: ${role}]\n${cleaned}\n[${role}:end]`)
+				const text = formatCaptureText(role, parts, cfg.captureMode)
+				if (text) captured.push(text)
 			}
 		}
-
-		const captured =
-			cfg.captureMode === "all"
-				? texts
-						.map((t) =>
-							t
-								.replace(
-									/<supermemory-context>[\s\S]*?<\/supermemory-context>\s*/g,
-									"",
-								)
-								.replace(
-									/<supermemory-containers>[\s\S]*?<\/supermemory-containers>\s*/g,
-									"",
-								)
-								.trim(),
-						)
-						.filter((t) => t.length >= 10)
-				: texts
 
 		if (captured.length === 0) return
 
